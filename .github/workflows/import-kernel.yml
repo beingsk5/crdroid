@@ -1,5 +1,8 @@
 name: Import Kernel
 
+permissions:
+  contents: write
+
 on:
   workflow_dispatch:
     inputs:
@@ -149,7 +152,7 @@ jobs:
             fi
           else
             echo "Cloning source repository: ${{ inputs.source_repo_url }}"
-            git_retry git clone --no-single-branch "${{ inputs.source_repo_url }}" repo
+            git_retry git clone --progress --no-single-branch "${{ inputs.source_repo_url }}" repo
             cd repo
             if [ -n "${{ inputs.source_commit }}" ]; then
               echo "Checking out commit: ${{ inputs.source_commit }}"
@@ -170,7 +173,7 @@ jobs:
         run: |
           set -euo pipefail
           RAW="${{ inputs.merge_commits }}"
-          COMMITS=$(echo "$RAW" | tr ',' '\n' | tr ';' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' | tr '\n' ' ')
+          COMMITS=$(echo "$RAW" | tr ',' '\n' | tr ';' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' | tr '\n' ' ' || true)
           if [ -z "$COMMITS" ]; then
             echo "No merge commits requested. Skipping."
             exit 0
@@ -190,7 +193,7 @@ jobs:
         run: |
           set -euo pipefail
           RAW="${{ inputs.remove_commits }}"
-          COMMITS=$(echo "$RAW" | tr ',' '\n' | tr ';' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' | tr '\n' ' ')
+          COMMITS=$(echo "$RAW" | tr ',' '\n' | tr ';' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' | tr '\n' ' ' || true)
           if [ -z "$COMMITS" ]; then
             echo "No commits to remove. Skipping."
             exit 0
@@ -249,9 +252,9 @@ jobs:
             local n=0
             until [ $n -ge 4 ]; do
               if [ "${{ inputs.force_push }}" = "true" ]; then
-                git push target "HEAD:refs/heads/${TARGET_BRANCH}" --force && return 0
+                git push --progress target "HEAD:refs/heads/${TARGET_BRANCH}" --force && return 0
               else
-                git push target "HEAD:refs/heads/${TARGET_BRANCH}" && return 0
+                git push --progress target "HEAD:refs/heads/${TARGET_BRANCH}" && return 0
               fi
               n=$((n+1))
               echo "Push retry $n/3" >&2
