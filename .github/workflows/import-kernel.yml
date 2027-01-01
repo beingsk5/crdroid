@@ -147,6 +147,12 @@ jobs:
               echo "::error::Branch '${{ inputs.existing_branch }}' does not exist in the target repository." >&2
               exit 1
             fi
+            # Fetch merge/remove commits from source repo if provided.
+            if [ -n "${{ inputs.source_repo_url }}" ]; then
+              echo "Fetching objects from source repository for merge/remove commits."
+              git remote add source "${{ inputs.source_repo_url }}" 2>/dev/null || git remote set-url source "${{ inputs.source_repo_url }}"
+              git_retry git fetch --no-tags source
+            fi
           else
             echo "Cloning source repository: ${{ inputs.source_repo_url }}"
             git_retry git clone --progress --no-single-branch "${{ inputs.source_repo_url }}" repo
