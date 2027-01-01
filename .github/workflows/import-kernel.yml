@@ -1,8 +1,5 @@
 name: Import Kernel
 
-permissions:
-  contents: write
-
 on:
   workflow_dispatch:
     inputs:
