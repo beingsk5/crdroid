@@ -23,7 +23,7 @@ on:
         type: string
         default: ""
       source_commit:
-        description: "Specific commit SHA to check out (clone_specific_commit). Leave empty for source_branch or default branch."
+        description: "Commit SHA, tag, or branch to check out (clone_specific_commit). Leave empty for source_branch or default branch."
         required: false
         type: string
         default: ""
@@ -115,7 +115,7 @@ jobs:
               fi
             done <<< "$list"
           }
-          validate_sha_list "${{ inputs.source_commit }}" "source_commit"
+          # source_commit may be a full/short SHA, a tag, or a branch name.
           validate_sha_list "${{ inputs.merge_commits }}" "merge_commits"
           validate_sha_list "${{ inputs.remove_commits }}" "remove_commits"
           echo "Inputs validated."
