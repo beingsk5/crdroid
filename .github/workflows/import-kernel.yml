@@ -42,6 +42,11 @@ on:
         required: false
         type: string
         default: ""
+      skip_paths:
+        description: "Paths to skip when merging (comma separated). Default skips drivers/kernelsu/."
+        required: false
+        type: string
+        default: "drivers/kernelsu/"
       remove_commits:
         description: "Commits to remove from the base (one SHA per line or comma separated). Leave empty to skip."
         required: false
@@ -139,7 +144,7 @@ jobs:
           }
           if [ "$MODE" = "use_existing_branch" ]; then
             echo "Using branch '${{ inputs.existing_branch }}' from target repository."
-            git_retry git clone --no-single-branch "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ steps.resolve.outputs.target_repo }}.git" repo
+            git_retry git clone --progress --no-single-branch "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ steps.resolve.outputs.target_repo }}.git" repo
             cd repo
             if git rev-parse --verify "${{ inputs.existing_branch }}" >/dev/null 2>&1 || git ls-remote --heads origin "${{ inputs.existing_branch }}" | grep -q .; then
               git checkout "${{ inputs.existing_branch }}"
@@ -181,15 +186,40 @@ jobs:
             echo "No merge commits requested. Skipping."
             exit 0
           fi
+          SKIP="${{ inputs.skip_paths }}"
+          SKIP_LIST=$(echo "$SKIP" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' || true)
           for c in $COMMITS; do
             echo "Cherry-picking $c"
-            if ! git cherry-pick "$c"; then
-              echo "::error::Cherry-pick failed for $c" >&2
-              git cherry-pick --abort 2>/dev/null || true
-              exit 1
+            if git cherry-pick --no-commit "$c"; then
+              :
+            else
+              # Resolve modify/delete conflicts by keeping the current (HEAD) version for skipped paths.
+              for p in $SKIP_LIST; do
+                git rm -rf --ignore-unmatch "$p" >/dev/null 2>&1 || true
+              done
+              if git diff --name-only --diff-filter=U | grep -q .; then
+                echo "::error::Unresolved conflicts in $c (outside skip_paths)" >&2
+                git cherry-pick --abort 2>/dev/null || true
+                exit 1
+              fi
+            fi
+            # Discard changes to skipped paths.
+            for p in $SKIP_LIST; do
+              if git cat-file -e HEAD:"$p" 2>/dev/null; then
+                git checkout HEAD -- "$p" 2>/dev/null || true
+              else
+                git rm -rf --ignore-unmatch "$p" >/dev/null 2>&1 || true
+              fi
+              echo "Skipped path: $p"
+            done
+            git add -A
+            if git diff --cached --quiet; then
+              echo "Nothing to commit for $c after skipping paths."
+            else
+              git commit -m "Cherry-pick $c (skipped: $SKIP)" --no-edit 2>/dev/null || git commit -m "Cherry-pick $c (skipped: $SKIP)"
             fi
           done
-          echo "Merge commits applied."
+          echo "Merge commits applied. Skipped paths: ${SKIP:-none}"
 
       - name: Apply removed commits
         working-directory: repo
