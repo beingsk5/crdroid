@@ -1,0 +1,196 @@
+name: Import Kernel
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "How to obtain the base repository"
+        required: true
+        type: choice
+        options:
+          - clone_specific_commit
+          - clone_full
+          - use_existing_branch
+        default: clone_specific_commit
+      source_repo_url:
+        description: "Source repository URL to clone (clone modes only)"
+        required: false
+        type: string
+        default: "https://github.com/crdroidandroid/android_kernel_oneplus_sm8150.git"
+      source_ref:
+        description: "Commit SHA, branch, or tag to check out (clone_specific_commit). Leave empty to use the default branch."
+        required: false
+        type: string
+        default: ""
+      target_repo:
+        description: "Target repository in owner/name form. Defaults to the repository running this workflow."
+        required: false
+        type: string
+        default: ""
+      target_branch:
+        description: "Target branch to push the result to"
+        required: true
+        type: string
+        default: "17.0"
+      existing_branch:
+        description: "Existing branch in the target repository to use as base (use_existing_branch mode only)"
+        required: false
+        type: string
+        default: ""
+      merge_commits:
+        description: "Commits to cherry-pick into the base (one SHA per line or comma separated). Leave empty to skip."
+        required: false
+        type: string
+        default: ""
+      remove_commits:
+        description: "Commits to remove from the base (one SHA per line or comma separated). Leave empty to skip."
+        required: false
+        type: string
+        default: ""
+      remove_method:
+        description: "How to remove commits"
+        required: false
+        type: choice
+        options:
+          - revert
+          - drop
+        default: revert
+      force_push:
+        description: "Force push to the target branch"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: import-kernel-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve target repository
+        id: resolve
+        run: |
+          set -euo pipefail
+          TARGET_REPO="${{ inputs.target_repo }}"
+          if [ -z "$TARGET_REPO" ]; then
+            TARGET_REPO="${{ github.repository }}"
+          fi
+          echo "target_repo=$TARGET_REPO" >> "$GITHUB_OUTPUT"
+          echo "Resolved target repository: $TARGET_REPO"
+
+      - name: Validate inputs
+        run: |
+          set -euo pipefail
+          MODE="${{ inputs.mode }}"
+          if [ "$MODE" = "use_existing_branch" ] && [ -z "${{ inputs.existing_branch }}" ]; then
+            echo "existing_branch is required when mode=use_existing_branch" >&2
+            exit 1
+          fi
+          if [ "$MODE" != "use_existing_branch" ] && [ -z "${{ inputs.source_repo_url }}" ]; then
+            echo "source_repo_url is required for clone modes" >&2
+            exit 1
+          fi
+          if [ -z "${{ inputs.target_branch }}" ]; then
+            echo "target_branch is required" >&2
+            exit 1
+          fi
+          echo "Inputs validated."
+
+      - name: Prepare base repository
+        run: |
+          set -euo pipefail
+          MODE="${{ inputs.mode }}"
+          rm -rf repo
+          if [ "$MODE" = "use_existing_branch" ]; then
+            echo "Using existing branch '${{ inputs.existing_branch }}' from target repository."
+            git clone "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ steps.resolve.outputs.target_repo }}.git" repo
+            cd repo
+            git checkout "${{ inputs.existing_branch }}"
+          else
+            echo "Cloning source repository: ${{ inputs.source_repo_url }}"
+            git clone --no-single-branch "${{ inputs.source_repo_url }}" repo
+            cd repo
+            if [ -n "${{ inputs.source_ref }}" ]; then
+              echo "Checking out ref: ${{ inputs.source_ref }}"
+              git checkout "${{ inputs.source_ref }}"
+            fi
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          echo "Base HEAD: $(git rev-parse --short HEAD) ($(git branch --show-current 2>/dev/null || echo detached))"
+
+      - name: Apply merge commits
+        working-directory: repo
+        run: |
+          set -euo pipefail
+          RAW="${{ inputs.merge_commits }}"
+          COMMITS=$(echo "$RAW" | tr ',' '\n' | tr ';' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' | tr '\n' ' ')
+          if [ -z "$COMMITS" ]; then
+            echo "No merge commits requested. Skipping."
+            exit 0
+          fi
+          for c in $COMMITS; do
+            echo "Cherry-picking $c"
+            git cherry-pick "$c"
+          done
+          echo "Merge commits applied."
+
+      - name: Apply removed commits
+        working-directory: repo
+        run: |
+          set -euo pipefail
+          RAW="${{ inputs.remove_commits }}"
+          COMMITS=$(echo "$RAW" | tr ',' '\n' | tr ';' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' | tr '\n' ' ')
+          if [ -z "$COMMITS" ]; then
+            echo "No commits to remove. Skipping."
+            exit 0
+          fi
+          METHOD="${{ inputs.remove_method }}"
+          if [ "$METHOD" = "revert" ]; then
+            for c in $COMMITS; do
+              echo "Reverting $c"
+              git revert --no-edit "$c"
+            done
+          else
+            # Drop commits by rewriting history. Process newest first so parents remain valid.
+            ORDERED=$(for c in $COMMITS; do echo "$(git show -s --format=%ct "$c") $c"; done | sort -rn | cut -d' ' -f2)
+            for c in $ORDERED; do
+              if git merge-base --is-ancestor "$c" HEAD 2>/dev/null; then
+                echo "Dropping $c"
+                git rebase --onto "${c}^" "$c"
+              else
+                echo "Commit $c is not in current history; skipping."
+              fi
+            done
+          fi
+          echo "Removed commits applied."
+
+      - name: Push to target branch
+        working-directory: repo
+        run: |
+          set -euo pipefail
+          TARGET_REPO="${{ steps.resolve.outputs.target_repo }}"
+          TARGET_BRANCH="${{ inputs.target_branch }}"
+          git remote add target "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${TARGET_REPO}.git" 2>/dev/null || \
+            git remote set-url target "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${TARGET_REPO}.git"
+          if [ "${{ inputs.force_push }}" = "true" ]; then
+            echo "Force pushing to ${TARGET_REPO}:${TARGET_BRANCH}"
+            git push target "HEAD:refs/heads/${TARGET_BRANCH}" --force
+          else
+            echo "Pushing to ${TARGET_REPO}:${TARGET_BRANCH}"
+            git push target "HEAD:refs/heads/${TARGET_BRANCH}"
+          fi
+          echo "Push complete. New HEAD: $(git rev-parse --short HEAD)"
+
+      - name: Summary
+        if: always()
+        run: |
+          echo "Mode: ${{ inputs.mode }}"
+          echo "Target: ${{ steps.resolve.outputs.target_repo }}:${{ inputs.target_branch }}"
+          echo "Merge commits: ${{ inputs.merge_commits }}"
+          echo "Remove commits: ${{ inputs.remove_commits }} (${{ inputs.remove_method }})"
