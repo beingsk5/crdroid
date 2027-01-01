@@ -17,8 +17,13 @@ on:
         required: false
         type: string
         default: "https://github.com/crdroidandroid/android_kernel_oneplus_sm8150.git"
-      source_ref:
-        description: "Commit SHA, branch, or tag to check out (clone_specific_commit). Leave empty to use the default branch."
+      source_branch:
+        description: "Branch to clone from the source repository (clone modes). Leave empty to use the default branch."
+        required: false
+        type: string
+        default: ""
+      source_commit:
+        description: "Specific commit SHA to check out (clone_specific_commit). Leave empty to use source_branch or default branch."
         required: false
         type: string
         default: ""
@@ -95,6 +100,9 @@ jobs:
             echo "source_repo_url is required for clone modes" >&2
             exit 1
           fi
+          if [ "$MODE" = "clone_specific_commit" ] && [ -z "${{ inputs.source_commit }}" ] && [ -z "${{ inputs.source_branch }}" ]; then
+            echo "Warning: no source_commit or source_branch given; the default branch will be used." >&2
+          fi
           if [ -z "${{ inputs.target_branch }}" ]; then
             echo "target_branch is required" >&2
             exit 1
@@ -115,14 +123,19 @@ jobs:
             echo "Cloning source repository: ${{ inputs.source_repo_url }}"
             git clone --no-single-branch "${{ inputs.source_repo_url }}" repo
             cd repo
-            if [ -n "${{ inputs.source_ref }}" ]; then
-              echo "Checking out ref: ${{ inputs.source_ref }}"
-              git checkout "${{ inputs.source_ref }}"
+            if [ -n "${{ inputs.source_commit }}" ]; then
+              echo "Checking out commit: ${{ inputs.source_commit }}"
+              git checkout "${{ inputs.source_commit }}"
+            elif [ -n "${{ inputs.source_branch }}" ]; then
+              echo "Checking out branch: ${{ inputs.source_branch }}"
+              git checkout "${{ inputs.source_branch }}"
             fi
           fi
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           echo "Base HEAD: $(git rev-parse --short HEAD) ($(git branch --show-current 2>/dev/null || echo detached))"
+          echo "Available branches:"
+          git branch -a | sed 's/^/  /'
 
       - name: Apply merge commits
         working-directory: repo
