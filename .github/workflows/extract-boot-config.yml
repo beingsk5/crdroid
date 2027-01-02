@@ -22,7 +22,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: extract-boot-config-${{ hashString(inputs.boot_img_url) }}
+  group: extract-boot-config-${{ inputs.boot_img_url }}
   cancel-in-progress: false
 
 jobs:
